@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -7,15 +8,28 @@ import { loadEnvFile, getConfig, saveConfig } from "./config.js";
 import { completeWithdrawal, getDashboardData, initializeStore, updateRecordStatus } from "./store.js";
 
 await loadEnvFile();
-await initializeStore();
 
-const host = "127.0.0.1";
-const port = Number(process.env.ADMIN_PORT || 4173);
+const publicMode = Boolean(process.env.PORT);
+const host = publicMode ? "0.0.0.0" : "127.0.0.1";
+const port = Number(process.env.PORT || process.env.ADMIN_PORT || 4173);
+const adminPassword = process.env.ADMIN_PASSWORD;
+if (publicMode && !adminPassword?.trim()) {
+  throw new Error("Cần đặt ADMIN_PASSWORD trong Railway Variables để mở trang quản trị.");
+}
+const adminDigest = publicMode ? digest(`admin:${adminPassword}`) : null;
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
+
+await initializeStore();
 
 const server = createServer(async (req, res) => {
   setSecurityHeaders(res);
-  if (!isLocalRequest(req)) return sendJson(res, 403, { error: "Local access only" });
+  if (!isAllowedHost(req) || !isSameOrigin(req)) {
+    return sendJson(res, 403, { error: "Không cho phép truy cập." });
+  }
+  if (publicMode && !hasAdminCredentials(req)) {
+    res.setHeader("WWW-Authenticate", 'Basic realm="LinkMate Admin", charset="UTF-8"');
+    return sendJson(res, 401, { error: "Vui lòng đăng nhập quản trị." });
+  }
 
   const pathname = new URL(req.url ?? "/", `http://${req.headers.host ?? `${host}:${port}`}`).pathname;
   try {
@@ -88,7 +102,7 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`Trang quản trị: http://localhost:${port}`);
+  console.log(`Trang quản trị đang lắng nghe tại ${host}:${port}`);
 });
 
 function publicConfig() {
@@ -96,9 +110,13 @@ function publicConfig() {
   return { keyConfigured: Boolean(config.apiKey), affiliateId: config.affiliateId, replyInGroups: config.replyInGroups, selectedGroupIds: config.selectedGroupIds };
 }
 
-function isLocalRequest(req) {
+function isAllowedHost(req) {
+  if (publicMode) return Boolean(req.headers.host);
   const allowedHost = new Set([`localhost:${port}`, `127.0.0.1:${port}`]);
-  if (!allowedHost.has(String(req.headers.host ?? "").toLowerCase())) return false;
+  return allowedHost.has(String(req.headers.host ?? "").toLowerCase());
+}
+
+function isSameOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return true;
   try {
@@ -106,6 +124,15 @@ function isLocalRequest(req) {
   } catch {
     return false;
   }
+}
+
+function digest(value) {
+  return createHash("sha256").update(value).digest();
+}
+
+function hasAdminCredentials(req) {
+  const encoded = req.headers.authorization?.match(/^Basic ([A-Za-z0-9+/=]+)$/i)?.[1];
+  return Boolean(encoded && timingSafeEqual(digest(Buffer.from(encoded, "base64")), adminDigest));
 }
 
 function setSecurityHeaders(res) {

@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
   "description": "Zalo bot that replies to Shopee product links with your affiliate link and product details.",
   "scripts": {
     "start": "node src/index.js",
