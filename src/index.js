@@ -6,6 +6,8 @@ import { dirname, join } from "node:path";
 import { startBot, stopBot, getBotStatus, getZaloGroups } from "./bot.js";
 import { loadEnvFile, getConfig, saveConfig } from "./config.js";
 import { completeWithdrawal, getDashboardData, initializeStore, updateRecordStatus } from "./store.js";
+import { getReplyTemplate, saveReplyTemplate } from "./store.js";
+import { DEFAULT_REPLY_TEMPLATE } from "./reply-template.js";
 
 await loadEnvFile();
 
@@ -54,6 +56,19 @@ const server = createServer(async (req, res) => {
     if (req.method === "POST" && pathname === "/api/bot/stop") {
       await stopBot();
       return sendJson(res, 200, { bot: getBotStatus() });
+    }
+    if (pathname === "/api/reply-template") {
+      if (req.method === "GET") {
+        return sendJson(res, 200, { template: await getReplyTemplate() ?? DEFAULT_REPLY_TEMPLATE });
+      }
+      if (req.method === "POST") {
+        const { template } = await readJson(req);
+        if (typeof template !== "string" || template.length > 2000 || !template.includes("{link}")) {
+          return sendJson(res, 400, { error: "Mẫu phải chứa {link} và tối đa 2.000 ký tự." });
+        }
+        await saveReplyTemplate(template.trim());
+        return sendJson(res, 200, { ok: true });
+      }
     }
     if (req.method === "POST" && pathname === "/api/config") {
       const body = await readJson(req);

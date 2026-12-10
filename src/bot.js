@@ -1,7 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Zalo, ThreadType, LoginQRCallbackEventType } from "zca-js";
 import { getConfig } from "./config.js";
-import { addRecord, getOpenOrders, getWalletTotals, requestWithdrawal, saveBank } from "./store.js";
+import { addRecord, getOpenOrders, getReplyTemplate, getWalletTotals, requestWithdrawal, saveBank } from "./store.js";
+import { DEFAULT_REPLY_TEMPLATE, renderReplyTemplate } from "./reply-template.js";
+
+const sentReplies = new Set();
 
 const money = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" });
 
@@ -195,7 +198,7 @@ async function handleMessage(api, message) {
     return;
   }
   // Accept links posted by the account that runs the bot, but ignore our own generated replies to prevent loops.
-  if (message.isSelf && content.includes("Khách yêu muốn #checkdon đã mua thì nhắn em, em sẽ gửi link liền nha!")) {
+  if (message.isSelf && (sentReplies.has(content) || message.data?.quote && extractShopeeUrl(message.data.quote.msg ?? ""))) {
     noteLastMessage("Bỏ qua tin phản hồi do bot gửi để tránh lặp.");
     return;
   }
@@ -215,9 +218,13 @@ async function handleMessage(api, message) {
       createAffiliateLink(productUrl, message.data?.uidFrom ?? message.threadId, config),
     ]);
     const senderName = safeSenderName(message.data?.dName);
-    const reply = formatReply({ name: senderName, isGroup: message.type === ThreadType.Group, product, affiliateUrl });
-    const mentions = message.type === ThreadType.Group && message.data?.uidFrom
-      ? [{ pos: reply.indexOf(`@${senderName}`), uid: String(message.data.uidFrom), len: senderName.length + 1 }]
+    const template = await getReplyTemplate() ?? DEFAULT_REPLY_TEMPLATE;
+    const reply = formatReply(template, { name: senderName, product, affiliateUrl });
+    sentReplies.add(reply);
+    if (sentReplies.size > 500) sentReplies.delete(sentReplies.values().next().value);
+    const mentionPosition = reply.indexOf(`@${senderName}`);
+    const mentions = message.type === ThreadType.Group && message.data?.uidFrom && mentionPosition >= 0
+      ? [{ pos: mentionPosition, uid: String(message.data.uidFrom), len: senderName.length + 1 }]
       : [];
     await api.sendMessage({ msg: reply, quote: message.data, ...(mentions.length ? { mentions } : {}) }, message.threadId, message.type);
 
@@ -310,23 +317,14 @@ async function createAffiliateLink(url, userId, config) {
   return link.short_link;
 }
 
-function formatReply({ name, isGroup, product, affiliateUrl }) {
-  const greeting = `Dạ @${name}, mình gửi link mua nha! 🥰`;
+function formatReply(template, { name, product, affiliateUrl }) {
   const rate = commissionPercent(product);
-  const commissionLine = rate === null ? "💸 Hoa hồng khoảng: vui lòng kiểm tra theo đơn thực tế" : `💸 Hoa hồng khoảng: ${formatPercent(rate)}%`;
-  return [
-    greeting,
-    "",
-    `✨ Sản phẩm: ${cleanText(product.productName ?? product.name ?? "Sản phẩm Shopee")}`,
-    `👉 Link chuẩn: ${affiliateUrl}`,
-    commissionLine,
-    "",
-    "💡 Lưu ý nhỏ:",
-    "- Tuyệt đối không chốt trên LiveStream.",
-    "- Tránh click linh tinh sau khi bấm link.",
-    "- Nhớ xoá sp khỏi giỏ TRƯỚC KHI bấm link nhé ạ!",
-    "Khách yêu muốn #checkdon đã mua thì nhắn em, em sẽ gửi link liền nha!",
-  ].join("\n");
+  return renderReplyTemplate(template, {
+    khach: `@${name}`,
+    san_pham: cleanText(product.productName ?? product.name ?? "Sản phẩm Shopee"),
+    link: affiliateUrl,
+    hoa_hong: rate === null ? "vui lòng kiểm tra theo đơn thực tế" : `${formatPercent(rate)}%`,
+  });
 }
 
 function commissionAmount(product) {

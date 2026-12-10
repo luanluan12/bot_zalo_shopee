@@ -126,6 +126,15 @@ export function updateRecordStatus(id, action) {
   });
 }
 
+export async function getReplyTemplate() {
+  const settings = await collection.findOne({ _id: "reply-template" });
+  return settings?.text;
+}
+
+export async function saveReplyTemplate(text) {
+  await collection.updateOne({ _id: "reply-template" }, { $set: { text } }, { upsert: true });
+}
+
 export async function getOpenOrders(memberKey) {
   const { records } = await readLedger();
   return records.filter(record => record.memberKey === memberKey && record.orderStatus === "ordered");
