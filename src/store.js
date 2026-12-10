@@ -1,0 +1,189 @@
+import { readFile } from "node:fs/promises";
+import { MongoClient } from "mongodb";
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const dataDir = join(dirname(fileURLToPath(import.meta.url)), "..", "data");
+const dataFile = join(dataDir, "ledger.json");
+
+async function readLegacyLedger() {
+  try {
+    const parsed = JSON.parse(await readFile(dataFile, "utf8"));
+    return { records: parsed.records ?? [], banks: parsed.banks ?? {}, withdrawals: parsed.withdrawals ?? [] };
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return { records: [], banks: {}, withdrawals: [] };
+  }
+}
+
+const ledgerId = "ledger";
+let collection;
+
+export async function initializeStore() {
+  const uri = process.env.MONGODB_URI?.trim();
+  if (!uri) throw new Error("Thêm MONGODB_URI vào tệp .env trước khi chạy bot.");
+  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10_000 });
+  try {
+    await client.connect();
+    const dbName = process.env.MONGODB_DB?.trim() || "shopee_zalo_bot";
+    const target = client.db(dbName).collection("ledger");
+    if (!await target.findOne({ _id: ledgerId }, { projection: { _id: 1 } })) {
+      const legacy = await readLegacyLedger();
+      try {
+        await target.insertOne({ _id: ledgerId, revision: 0, ...legacy });
+      } catch (error) {
+        if (error.code !== 11000 || !await target.findOne({ _id: ledgerId })) throw error;
+      }
+    }
+    collection = target;
+  } catch (error) {
+    await client.close();
+    throw error;
+  }
+}
+
+async function readLedger() {
+  const ledger = await collection.findOne({ _id: ledgerId });
+  if (!ledger) throw new Error("Không tìm thấy sổ dữ liệu trong MongoDB.");
+  return ledger;
+}
+
+async function changeLedger(change) {
+  // Compare the revision so concurrent requests cannot reserve the same balance.
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const ledger = await readLedger();
+    const result = change(ledger);
+    const revision = ledger.revision;
+    const write = await collection.replaceOne(
+      { _id: ledgerId, revision },
+      { ...ledger, revision: revision + 1 },
+    );
+    if (write.matchedCount) return result;
+  }
+  throw new Error("Dữ liệu đang được cập nhật. Vui lòng thử lại.");
+}
+
+export function addRecord(record) {
+  return changeLedger(ledger => ledger.records.unshift(record));
+}
+
+export function saveBank(memberKey, bank) {
+  return changeLedger(ledger => { ledger.banks[memberKey] = bank; });
+}
+
+export function requestWithdrawal(memberKey, userName) {
+  return changeLedger(ledger => {
+    const bank = ledger.banks[memberKey];
+    if (!bank) return "missing-bank";
+    if (ledger.withdrawals.some(item => item.memberKey === memberKey && !item.paidAt)) return "pending";
+    const records = ledger.records.filter(record => record.memberKey === memberKey &&
+      record.orderStatus === "confirmed" && record.payoutStatus !== "paid" && Number(record.shareEstimate) > 0);
+    if (!records.length) return "no-balance";
+    const amount = records.reduce((sum, record) => sum + Number(record.shareEstimate), 0);
+    if (amount <= 5_000) return "below-minimum";
+    ledger.withdrawals.unshift({
+      id: randomUUID(), memberKey, userName, bank, createdAt: new Date().toISOString(),
+      amount,
+      recordIds: records.map(record => record.id),
+    });
+    return "created";
+  });
+}
+
+export function completeWithdrawal(id) {
+  return changeLedger(ledger => {
+    const request = ledger.withdrawals.find(item => item.id === id);
+    if (!request || request.paidAt) return false;
+    request.paidAt = new Date().toISOString();
+    for (const record of ledger.records) {
+      if (request.recordIds.includes(record.id)) {
+        record.payoutStatus = "paid";
+        record.paidAt = request.paidAt;
+      }
+    }
+    return true;
+  });
+}
+
+export function updateRecordStatus(id, action) {
+  return changeLedger(ledger => {
+  const record = ledger.records.find((item) => item.id === id);
+  if (!record) return null;
+  if (action === "ordered" && record.orderStatus === "pending") {
+    record.orderStatus = "ordered";
+  } else if (action === "confirm") {
+    record.orderStatus = "confirmed";
+    record.confirmedAt ??= new Date().toISOString();
+  } else if (action === "paid" && record.orderStatus === "confirmed") {
+    if (ledger.withdrawals.some(item => !item.paidAt && item.recordIds.includes(id))) return null;
+    record.payoutStatus = "paid";
+    record.paidAt ??= new Date().toISOString();
+  } else {
+    return null;
+  }
+  return record;
+  });
+}
+
+export async function getOpenOrders(memberKey) {
+  const { records } = await readLedger();
+  return records.filter(record => record.memberKey === memberKey && record.orderStatus === "ordered");
+}
+
+export async function getWalletTotals(memberKey) {
+  const { records, withdrawals } = await readLedger();
+  const active = withdrawals.filter(item => item.memberKey === memberKey && !item.paidAt);
+  const reserved = new Set(active.flatMap(item => item.recordIds));
+  const totals = {
+    reconciling: 0,
+    balance: 0,
+    withdrawing: active.reduce((sum, item) => sum + item.amount, 0),
+  };
+  for (const record of records) {
+    if (record.memberKey !== memberKey || record.payoutStatus === "paid" || reserved.has(record.id)) continue;
+    const amount = Number(record.shareEstimate);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    if (record.orderStatus === "confirmed") totals.balance += amount;
+    else if (record.orderStatus === "ordered") totals.reconciling += amount;
+  }
+  return totals;
+}
+
+export async function getDashboardData() {
+  const { records, withdrawals } = await readLedger();
+  const confirmed = records.filter((record) => record.orderStatus === "confirmed");
+  const commissionTotal = confirmed.reduce((sum, record) => sum + (Number(record.commissionEstimate) || 0), 0);
+  const shareTotal = confirmed.reduce((sum, record) => sum + (Number(record.shareEstimate) || 0), 0);
+  const paidTotal = confirmed.reduce((sum, record) => sum + (record.payoutStatus === "paid" ? Number(record.shareEstimate) || 0 : 0), 0);
+  const people = new Set(records.map((record) => record.memberKey).filter(Boolean));
+  // Shift to UTC+7 so UTC calendar operations use Vietnam's local dates.
+  const offset = 7 * 60 * 60 * 1000;
+  const local = new Date(Date.now() + offset);
+  const dayStart = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()) - offset;
+  const weekStart = dayStart - ((local.getUTCDay() + 6) % 7) * 86_400_000;
+  const monthStart = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), 1) - offset;
+  const commissionSince = (start) => confirmed.reduce((sum, record) => {
+    const confirmedAt = Date.parse(record.confirmedAt);
+    return confirmedAt >= start && confirmedAt <= Date.now()
+      ? sum + (Number(record.commissionEstimate) || 0)
+      : sum;
+  }, 0);
+  return {
+    stats: {
+      linksSent: records.length,
+      referredPeople: people.size,
+      commissionEstimate: commissionTotal,
+      commissionToday: commissionSince(dayStart),
+      commissionWeek: commissionSince(weekStart),
+      commissionMonth: commissionSince(monthStart),
+      shareDueEstimate: Math.max(0, shareTotal - paidTotal),
+      sharePaidEstimate: paidTotal,
+    },
+    records: records.slice(0, 100),
+    withdrawals,
+    payouts: confirmed.filter((record) => record.payoutStatus === "paid").map(
+      ({ id, userName, shareEstimate, paidAt }) => ({ id, userName, shareEstimate, paidAt }),
+    ),
+  };
+}
