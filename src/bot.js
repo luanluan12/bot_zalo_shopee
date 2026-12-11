@@ -2,8 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { Zalo, ThreadType, LoginQRCallbackEventType } from "zca-js";
 import { getConfig } from "./config.js";
 import { addRecord, getOpenOrders, getReplyTemplate, getWalletTotals, requestWithdrawal, saveBank } from "./store.js";
-import { DEFAULT_REPLY_TEMPLATE, renderReplyTemplate } from "./reply-template.js";
+import { DEFAULT_REPLY_TEMPLATE, formatEstimatedCommission, renderReplyTemplate } from "./reply-template.js";
 import { createTikTokReply, extractTikTokUrl } from "./riohub.js";
+import { calculateCashback } from "./cashback.js";
 
 const sentReplies = new Set();
 
@@ -253,7 +254,7 @@ async function handleMessage(api, message) {
       affiliateUrl,
       originalUrl: productUrl,
       commissionEstimate: commission,
-      shareEstimate: commission === null ? null : Math.round(commission / 2),
+      shareEstimate: calculateCashback(commission),
       commissionRate: commissionPercent(product),
       orderStatus: "pending",
       payoutStatus: "pending",
@@ -332,16 +333,18 @@ async function createAffiliateLink(url, userId, config) {
 }
 
 function formatReply(template, { name, product, affiliateUrl }) {
-  const rate = commissionPercent(product);
   return renderReplyTemplate(template, {
     khach: `@${name}`,
     san_pham: cleanText(product.productName ?? product.name ?? "Sản phẩm Shopee"),
     link: affiliateUrl,
-    hoa_hong: rate === null ? "vui lòng kiểm tra theo đơn thực tế" : `${formatPercent(rate)}%`,
+    hoa_hong: formatEstimatedCommission(commissionAmount(product)),
   });
 }
 
 function commissionAmount(product) {
+  if ([product.commission, product.sellerComFinal, product.shopeeComFinal].every(value => value == null || value === "")) {
+    return null;
+  }
   const raw = product.commission ?? (Number(product.sellerComFinal ?? 0) + Number(product.shopeeComFinal ?? 0));
   const amount = Number(raw);
   return Number.isFinite(amount) && amount >= 0 ? amount : null;
@@ -351,10 +354,6 @@ function commissionPercent(product) {
   const price = Number(product.price);
   const amount = commissionAmount(product);
   return Number.isFinite(price) && price > 0 && amount !== null ? (amount / price) * 100 : null;
-}
-
-function formatPercent(value) {
-  return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 }).format(value);
 }
 
 function cleanText(value) {

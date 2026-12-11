@@ -6,7 +6,7 @@ import {
   RefreshCw, Search, Settings, Users, Wallet, X,
 } from "lucide-react";
 import "./styles.css";
-import { DEFAULT_REPLY_TEMPLATE, DEFAULT_TIKTOK_REPLY_TEMPLATE, renderReplyTemplate } from "./reply-template.js";
+import { DEFAULT_REPLY_TEMPLATE, DEFAULT_TIKTOK_REPLY_TEMPLATE, formatEstimatedCommission, renderReplyTemplate } from "./reply-template.js";
 
 const money = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND", maximumFractionDigits: 0 });
 const dateFmt = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" });
@@ -186,7 +186,7 @@ function App() {
             <div><div className="flex items-center gap-2"><h2 className="text-[18px] font-semibold">Danh sách đơn</h2><span className="count-pill">{filtered.length}</span></div><p className="mt-1 text-[13px] text-slate-400">Chi tiết từng lượt link và trạng thái đối soát / chia hoa hồng.</p></div>
             <div className="search-box"><Search size={16} className="text-slate-400"/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Tìm người nhận hoặc món…"/><span className="hidden rounded border border-slate-200 px-1.5 py-0.5 text-[10px] text-slate-400 sm:inline">⌘ K</span></div>
           </div>
-          <div className="overflow-x-auto"><table className="w-full min-w-[900px] border-collapse text-left"><thead><tr><Th>NGƯỜI NHẬN</Th><Th>KÊNH</Th><Th>MÓN ĐẶT</Th><Th>HH ƯỚC TÍNH</Th><Th>CHIA 50%</Th><Th>TRẠNG THÁI</Th><Th/></tr></thead><tbody>
+          <div className="overflow-x-auto"><table className="w-full min-w-[900px] border-collapse text-left"><thead><tr><Th>NGƯỜI NHẬN</Th><Th>KÊNH</Th><Th>MÓN ĐẶT</Th><Th>HH ƯỚC TÍNH</Th><Th>TIỀN HOÀN</Th><Th>TRẠNG THÁI</Th><Th/></tr></thead><tbody>
             {filtered.length ? filtered.map((r)=><tr key={r.id} className="border-t border-slate-100 hover:bg-slate-50/70"><td className="px-5 py-3"><div className="flex items-center gap-2.5"><div className="person-avatar">{(r.userName||"?").slice(0,1).toUpperCase()}</div><div className="font-semibold text-slate-700">{r.userName||"Khách"}<div className="text-[10px] font-normal text-slate-400">{r.createdAt?dateFmt.format(new Date(r.createdAt)):""}</div></div></div></td><td className="px-3 py-3 text-[12px] text-slate-500">{r.messageType === "group" ? "Nhóm Zalo" : "Tin nhắn riêng"}</td><td className="max-w-[220px] truncate px-3 py-3 text-[12px] font-medium text-slate-700" title={r.productName}>{r.productName}</td><td className="px-3 py-3 text-[12px] text-slate-600">{r.commissionEstimate==null?"—":money.format(r.commissionEstimate)}</td><td className="px-3 py-3 text-[12px] font-semibold text-emerald-700">{r.shareEstimate==null?"—":money.format(r.shareEstimate)}</td><td className="px-3 py-3"><Status record={r}/></td><td className="px-4 py-3 text-right">{r.source?.startsWith("tiktok-") ? <span className="text-xs text-slate-500">TikTok Shop · Tự đồng bộ</span> : r.payoutStatus!=="paid"?<button className="action-link" onClick={()=>actionRecord(r,r.orderStatus==="confirmed"?"paid":r.orderStatus==="ordered"?"confirm":"ordered")}>{r.orderStatus==="confirmed"?"Đã chia":r.orderStatus==="ordered"?"Cộng vào số dư":"Ghi nhận đã đặt"}</button>:<Check size={17} className="ml-auto text-emerald-600"/>}</td></tr>) : <tr><td colSpan="7" className="py-20 text-center"><div className="empty-icon"><ClipboardList size={21}/></div><div className="mt-3 text-[13px] font-medium text-slate-600">{query?"Không tìm thấy kết quả":"Chưa có đơn nào hôm nay"}</div><p className="mt-1 text-[11px] text-slate-400">Khi bot gửi link, thông tin sẽ xuất hiện ở đây.</p></td></tr>}
           </tbody></table></div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-3 text-[11px] text-slate-400 md:px-7"><span>Đang hiển thị {filtered.length} trên {records.length} dòng link</span><button className="flex items-center gap-1.5 font-medium text-orange-600" onClick={refresh}>Cập nhật danh sách <RefreshCw size={13}/></button></div>
@@ -261,7 +261,7 @@ function ReplyTemplateEditor({platform, notify}) {
   return <form onSubmit={save} className="mt-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
     <label htmlFor={fieldId} className="text-lg font-semibold">Mẫu trả lời link {name}</label>
     <p className="my-2 text-sm text-slate-500">Bot tự điền các biến {"{khach}, {san_pham}, {link}, {hoa_hong}"} khi gửi tin. Giữ {"{link}"} để chèn link affiliate.</p>
-    {isTikTok && <p className="mb-2 text-sm text-slate-500">{"{hoa_hong}"} là tỷ lệ chia cho khách (50% hoa hồng thực nhận).</p>}
+    <p className="mb-2 text-sm text-slate-500">{"{hoa_hong}"} hiển thị số tiền bằng 90% hoa hồng ước tính. Bot tự thêm dòng này nếu mẫu chưa có biến.</p>
     <div className="grid gap-4 lg:grid-cols-2">
       <textarea id={fieldId} className="field-input min-h-64 resize-y" rows={12} maxLength={2000}
         value={template} onChange={event => setTemplate(event.target.value)} disabled={!ready || saving} />
@@ -270,7 +270,7 @@ function ReplyTemplateEditor({platform, notify}) {
         <p className="whitespace-pre-wrap break-words text-sm">{renderReplyTemplate(template, {
           khach: "@Khách hàng", san_pham: `Sản phẩm ${name}`,
           link: isTikTok ? "https://www.tiktok.com/t/link-mau/" : "https://s.shopee.vn/link-mau",
-          hoa_hong: isTikTok ? "50%" : "2,5%",
+          hoa_hong: formatEstimatedCommission(20_000),
         })}</p>
       </div>
     </div>

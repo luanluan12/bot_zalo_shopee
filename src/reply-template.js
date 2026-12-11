@@ -2,7 +2,7 @@ export const DEFAULT_REPLY_TEMPLATE = `Dạ {khach}, mình gửi link mua nha! �
 
 ✨ Sản phẩm: {san_pham}
 👉 Link chuẩn: {link}
-💸 Hoa hồng khoảng: {hoa_hong}
+💸 Hoa hồng ước tính: {hoa_hong}
 
 💡 Lưu ý nhỏ:
 - Tuyệt đối không chốt trên LiveStream.
@@ -14,9 +14,17 @@ export const DEFAULT_TIKTOK_REPLY_TEMPLATE = `Dạ {khach}, mình gửi link mua
 
 ✨ Sản phẩm: {san_pham}
 👉 Link affiliate: {link}
-💸 Bạn nhận 50% hoa hồng thực nhận sau khi đơn được quyết toán.
+💸 Hoa hồng ước tính: {hoa_hong}
 Nhắn /donhang để xem đơn đang đối soát hoặc /vitien để xem số dư.`;
 
 export function renderReplyTemplate(template, fields) {
-  return template.replace(/\{(khach|san_pham|link|hoa_hong)\}/g, (_, key) => fields[key]);
+  const source = template.includes("{hoa_hong}") ? template : `${template}\n💸 Hoa hồng ước tính: {hoa_hong}`;
+  return source.replace(/\{(khach|san_pham|link|hoa_hong)\}/g, (_, key) => fields[key]);
+}
+
+export function formatEstimatedCommission(amount, currency = "VND") {
+  if (amount == null || amount === "" || !/^[A-Z]{3}$/.test(currency)) return "chưa có dữ liệu";
+  const value = Number(amount);
+  if (!Number.isFinite(value) || value < 0) return "chưa có dữ liệu";
+  return new Intl.NumberFormat("vi-VN", { style: "currency", currency }).format(value * 0.9);
 }

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { MongoClient } from "mongodb";
+import { CASHBACK_RATE, calculateCashback } from "./cashback.js";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -94,7 +95,8 @@ export function applyTikTokOrders(creator, orders) {
       const settled = Number(order.status) === 2 && order.actual_commission != null && Number.isFinite(actual);
       const raw = cancelled ? 0 : settled ? actual : Number(order.est_commission);
       const amount = Number.isFinite(raw) ? Math.max(0, raw) : 0;
-      const share = Math.round(amount / 2);
+      const cashbackRate = old?.cashbackRate ?? (old?.orderStatus === "confirmed" ? 0.5 : CASHBACK_RATE);
+      const share = calculateCashback(amount, cashbackRate);
       const state = cancelled ? "cancelled" : settled ? "confirmed" : "ordered";
       if (old && (old.shareEstimate !== share || state !== "confirmed")) {
         for (const request of ledger.withdrawals) {
@@ -105,7 +107,7 @@ export function applyTikTokOrders(creator, orders) {
       }
       const row = {
         ...link, id, source: "tiktok-order", orderStatus: state, commissionEstimate: amount,
-        shareEstimate: share, updatedAt: Number(order.update_time),
+        cashbackRate, shareEstimate: share, updatedAt: Number(order.update_time),
         productName: order.product_name || link.productName,
         createdAt: order.time_created_iso || link.createdAt,
         confirmedAt: state === "confirmed" ? order.settled_at_iso || old?.confirmedAt || new Date().toISOString() : null,
@@ -166,6 +168,9 @@ export function updateRecordStatus(id, action) {
   if (action === "ordered" && record.orderStatus === "pending") {
     record.orderStatus = "ordered";
   } else if (action === "confirm") {
+    if (record.orderStatus !== "confirmed") {
+      record.shareEstimate = calculateCashback(record.commissionEstimate);
+    }
     record.orderStatus = "confirmed";
     record.confirmedAt ??= new Date().toISOString();
   } else if (action === "paid" && record.orderStatus === "confirmed") {

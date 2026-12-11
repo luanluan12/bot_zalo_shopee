@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { addRecord, applyTikTokOrders, getReplyTemplate, getTikTokSyncTime, saveTikTokSyncTime } from "./store.js";
-import { DEFAULT_TIKTOK_REPLY_TEMPLATE, renderReplyTemplate } from "./reply-template.js";
+import { DEFAULT_TIKTOK_REPLY_TEMPLATE, formatEstimatedCommission, renderReplyTemplate } from "./reply-template.js";
 
 const base = "https://riohub.vn/api/v1/partner/tiktok/affiliate";
 const hosts = new Set(["tiktok.com", "www.tiktok.com", "m.tiktok.com", "vt.tiktok.com", "vm.tiktok.com", "shop.tiktok.com"]);
@@ -53,8 +53,10 @@ export async function createTikTokReply(productUrl, referral) {
     originalUrl: productUrl, orderStatus: "pending", payoutStatus: "pending",
   });
   const template = await getReplyTemplate("tiktok") ?? DEFAULT_TIKTOK_REPLY_TEMPLATE;
+  const commission = result.product?.commission;
   return renderReplyTemplate(template, {
-    khach: `@${referral.userName}`, san_pham: title, link, hoa_hong: "50%",
+    khach: `@${referral.userName}`, san_pham: title, link,
+    hoa_hong: formatEstimatedCommission(commission?.amount, commission?.currency),
   });
 }
 
