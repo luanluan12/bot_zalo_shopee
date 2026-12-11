@@ -3,6 +3,7 @@ import { Zalo, ThreadType, LoginQRCallbackEventType } from "zca-js";
 import { getConfig } from "./config.js";
 import { addRecord, getOpenOrders, getReplyTemplate, getWalletTotals, requestWithdrawal, saveBank } from "./store.js";
 import { DEFAULT_REPLY_TEMPLATE, renderReplyTemplate } from "./reply-template.js";
+import { createTikTokReply, extractTikTokUrl } from "./riohub.js";
 
 const sentReplies = new Set();
 
@@ -202,9 +203,10 @@ async function handleMessage(api, message) {
     noteLastMessage("Bỏ qua tin phản hồi do bot gửi để tránh lặp.");
     return;
   }
-  const productUrl = extractShopeeUrl(content);
+  const tiktokUrl = extractTikTokUrl(content);
+  const productUrl = tiktokUrl || extractShopeeUrl(content);
   if (!productUrl) {
-    noteLastMessage("Đã nhận tin nhắn nhưng không tìm thấy URL Shopee được hỗ trợ.");
+    noteLastMessage("Đã nhận tin nhắn nhưng không tìm thấy link Shopee hoặc TikTok Shop được hỗ trợ.");
     return;
   }
   const messageKey = String(message.data?.msgId ?? message.data?.actionId ?? "");
@@ -213,6 +215,18 @@ async function handleMessage(api, message) {
   noteLastMessage("Đang lấy thông tin sản phẩm và tạo link affiliate…");
 
   try {
+    if (tiktokUrl) {
+      const reply = await createTikTokReply(tiktokUrl, {
+        userName: safeSenderName(message.data?.dName),
+        memberKey: getMemberKey(message.data?.uidFrom ?? message.threadId),
+        messageType: message.type === ThreadType.Group ? "group" : "direct",
+      });
+      sentReplies.add(reply);
+      if (sentReplies.size > 500) sentReplies.delete(sentReplies.values().next().value);
+      await api.sendMessage({ msg: reply, quote: message.data }, message.threadId, message.type);
+      noteLastMessage("Đã gửi link affiliate TikTok Shop.");
+      return;
+    }
     const [product, affiliateUrl] = await Promise.all([
       getProductInfo(productUrl, config),
       createAffiliateLink(productUrl, message.data?.uidFrom ?? message.threadId, config),
@@ -248,10 +262,10 @@ async function handleMessage(api, message) {
     status = { ...status, lastActivity: new Date().toISOString() };
     noteLastMessage("Đã gửi câu trả lời mẫu kèm link affiliate.");
   } catch (error) {
-    console.error("Không thể xử lý link Shopee:", error?.message ?? error);
+    console.error("Không thể xử lý link affiliate:", error?.message ?? error);
     noteLastMessage(`Lỗi khi xử lý link: ${String(error?.message ?? error).slice(0, 180)}`);
     await api.sendMessage({
-      msg: "Shop chưa lấy được thông tin/link affiliate lúc này. Bạn thử gửi lại link Shopee sau ít phút nhé!",
+      msg: "Shop chưa tạo được link affiliate lúc này. Bạn kiểm tra lại link sản phẩm hoặc thử lại sau nhé!",
       quote: message.data,
     }, message.threadId, message.type);
   } finally {

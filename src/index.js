@@ -8,6 +8,7 @@ import { loadEnvFile, getConfig, saveConfig } from "./config.js";
 import { completeWithdrawal, getDashboardData, initializeStore, updateRecordStatus } from "./store.js";
 import { getReplyTemplate, saveReplyTemplate } from "./store.js";
 import { DEFAULT_REPLY_TEMPLATE } from "./reply-template.js";
+import { startTikTokSync } from "./riohub.js";
 
 await loadEnvFile();
 
@@ -22,6 +23,7 @@ const adminDigest = publicMode ? digest(`admin:${adminPassword}`) : null;
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 
 await initializeStore();
+startTikTokSync();
 
 const server = createServer(async (req, res) => {
   setSecurityHeaders(res);

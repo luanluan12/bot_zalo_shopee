@@ -68,6 +68,58 @@ export function addRecord(record) {
   return changeLedger(ledger => ledger.records.unshift(record));
 }
 
+export async function getTikTokSyncTime(creator) {
+  const entry = await collection.findOne({ _id: `tiktok-sync:${creator}` });
+  return entry?.time;
+}
+
+export async function saveTikTokSyncTime(creator, time) {
+  await collection.updateOne({ _id: `tiktok-sync:${creator}` }, { $max: { time } }, { upsert: true });
+}
+
+export function applyTikTokOrders(creator, orders) {
+  return changeLedger(ledger => {
+    const links = new Map(ledger.records.filter(row => row.source === "tiktok-link" && row.creator === creator)
+      .map(row => [row.tag, row]));
+    const records = new Map(ledger.records.map(row => [row.id, row]));
+    for (const order of orders) {
+      const link = links.get(order.sub_id);
+      if (!link || !order.order_id || !order.sku_id || order.currency !== "VND") continue;
+      const id = `tt-${order.order_id}-${order.sku_id}`;
+      const old = records.get(id);
+      if (old?.payoutStatus === "paid" || (old?.updatedAt ?? -1) > Number(order.update_time)) continue;
+      const cancelled = Number(order.status) === 3 || Number(order.fully_refunded) === 1;
+      if (!cancelled && ![1, 2].includes(Number(order.status))) continue;
+      const actual = Number(order.actual_commission);
+      const settled = Number(order.status) === 2 && order.actual_commission != null && Number.isFinite(actual);
+      const raw = cancelled ? 0 : settled ? actual : Number(order.est_commission);
+      const amount = Number.isFinite(raw) ? Math.max(0, raw) : 0;
+      const share = Math.round(amount / 2);
+      const state = cancelled ? "cancelled" : settled ? "confirmed" : "ordered";
+      if (old && (old.shareEstimate !== share || state !== "confirmed")) {
+        for (const request of ledger.withdrawals) {
+          if (isActiveWithdrawal(request) && request.recordIds.includes(id)) {
+            request.cancelledAt = new Date().toISOString();
+          }
+        }
+      }
+      const row = {
+        ...link, id, source: "tiktok-order", orderStatus: state, commissionEstimate: amount,
+        shareEstimate: share, updatedAt: Number(order.update_time),
+        productName: order.product_name || link.productName,
+        createdAt: order.time_created_iso || link.createdAt,
+        confirmedAt: state === "confirmed" ? order.settled_at_iso || old?.confirmedAt || new Date().toISOString() : null,
+      };
+      if (old) Object.assign(old, row);
+      else { ledger.records.unshift(row); records.set(id, row); }
+    }
+  });
+}
+
+function isActiveWithdrawal(item) {
+  return !item.paidAt && !item.cancelledAt;
+}
+
 export function saveBank(memberKey, bank) {
   return changeLedger(ledger => { ledger.banks[memberKey] = bank; });
 }
@@ -76,7 +128,7 @@ export function requestWithdrawal(memberKey, userName) {
   return changeLedger(ledger => {
     const bank = ledger.banks[memberKey];
     if (!bank) return "missing-bank";
-    if (ledger.withdrawals.some(item => item.memberKey === memberKey && !item.paidAt)) return "pending";
+    if (ledger.withdrawals.some(item => item.memberKey === memberKey && isActiveWithdrawal(item))) return "pending";
     const records = ledger.records.filter(record => record.memberKey === memberKey &&
       record.orderStatus === "confirmed" && record.payoutStatus !== "paid" && Number(record.shareEstimate) > 0);
     if (!records.length) return "no-balance";
@@ -94,7 +146,7 @@ export function requestWithdrawal(memberKey, userName) {
 export function completeWithdrawal(id) {
   return changeLedger(ledger => {
     const request = ledger.withdrawals.find(item => item.id === id);
-    if (!request || request.paidAt) return false;
+    if (!request || !isActiveWithdrawal(request)) return false;
     request.paidAt = new Date().toISOString();
     for (const record of ledger.records) {
       if (request.recordIds.includes(record.id)) {
@@ -110,13 +162,14 @@ export function updateRecordStatus(id, action) {
   return changeLedger(ledger => {
   const record = ledger.records.find((item) => item.id === id);
   if (!record) return null;
+  if (record.source?.startsWith("tiktok-")) return null;
   if (action === "ordered" && record.orderStatus === "pending") {
     record.orderStatus = "ordered";
   } else if (action === "confirm") {
     record.orderStatus = "confirmed";
     record.confirmedAt ??= new Date().toISOString();
   } else if (action === "paid" && record.orderStatus === "confirmed") {
-    if (ledger.withdrawals.some(item => !item.paidAt && item.recordIds.includes(id))) return null;
+    if (ledger.withdrawals.some(item => isActiveWithdrawal(item) && item.recordIds.includes(id))) return null;
     record.payoutStatus = "paid";
     record.paidAt ??= new Date().toISOString();
   } else {
@@ -142,7 +195,7 @@ export async function getOpenOrders(memberKey) {
 
 export async function getWalletTotals(memberKey) {
   const { records, withdrawals } = await readLedger();
-  const active = withdrawals.filter(item => item.memberKey === memberKey && !item.paidAt);
+  const active = withdrawals.filter(item => item.memberKey === memberKey && isActiveWithdrawal(item));
   const reserved = new Set(active.flatMap(item => item.recordIds));
   const totals = {
     reconciling: 0,
