@@ -179,13 +179,17 @@ export function updateRecordStatus(id, action) {
   });
 }
 
-export async function getReplyTemplate() {
-  const settings = await collection.findOne({ _id: "reply-template" });
+export async function getReplyTemplate(platform = "shopee") {
+  const settings = await collection.findOne({ _id: templateId(platform) });
   return settings?.text;
 }
 
-export async function saveReplyTemplate(text) {
-  await collection.updateOne({ _id: "reply-template" }, { $set: { text } }, { upsert: true });
+export async function saveReplyTemplate(text, platform = "shopee") {
+  await collection.updateOne({ _id: templateId(platform) }, { $set: { text } }, { upsert: true });
+}
+
+function templateId(platform) {
+  return platform === "tiktok" ? "reply-template-tiktok" : "reply-template";
 }
 
 export async function getOpenOrders(memberKey) {

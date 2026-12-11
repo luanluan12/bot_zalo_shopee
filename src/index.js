@@ -7,7 +7,7 @@ import { startBot, stopBot, getBotStatus, getZaloGroups } from "./bot.js";
 import { loadEnvFile, getConfig, saveConfig } from "./config.js";
 import { completeWithdrawal, getDashboardData, initializeStore, updateRecordStatus } from "./store.js";
 import { getReplyTemplate, saveReplyTemplate } from "./store.js";
-import { DEFAULT_REPLY_TEMPLATE } from "./reply-template.js";
+import { DEFAULT_REPLY_TEMPLATE, DEFAULT_TIKTOK_REPLY_TEMPLATE } from "./reply-template.js";
 import { startTikTokSync } from "./riohub.js";
 
 await loadEnvFile();
@@ -59,16 +59,18 @@ const server = createServer(async (req, res) => {
       await stopBot();
       return sendJson(res, 200, { bot: getBotStatus() });
     }
-    if (pathname === "/api/reply-template") {
+    if (pathname === "/api/reply-template" || pathname === "/api/reply-template/tiktok") {
+      const platform = pathname.endsWith("/tiktok") ? "tiktok" : "shopee";
+      const defaultTemplate = platform === "tiktok" ? DEFAULT_TIKTOK_REPLY_TEMPLATE : DEFAULT_REPLY_TEMPLATE;
       if (req.method === "GET") {
-        return sendJson(res, 200, { template: await getReplyTemplate() ?? DEFAULT_REPLY_TEMPLATE });
+        return sendJson(res, 200, { template: await getReplyTemplate(platform) ?? defaultTemplate });
       }
       if (req.method === "POST") {
         const { template } = await readJson(req);
         if (typeof template !== "string" || template.length > 2000 || !template.includes("{link}")) {
           return sendJson(res, 400, { error: "Mẫu phải chứa {link} và tối đa 2.000 ký tự." });
         }
-        await saveReplyTemplate(template.trim());
+        await saveReplyTemplate(template.trim(), platform);
         return sendJson(res, 200, { ok: true });
       }
     }

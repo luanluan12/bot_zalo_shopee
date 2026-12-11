@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { addRecord, applyTikTokOrders, getTikTokSyncTime, saveTikTokSyncTime } from "./store.js";
+import { addRecord, applyTikTokOrders, getReplyTemplate, getTikTokSyncTime, saveTikTokSyncTime } from "./store.js";
+import { DEFAULT_TIKTOK_REPLY_TEMPLATE, renderReplyTemplate } from "./reply-template.js";
 
 const base = "https://riohub.vn/api/v1/partner/tiktok/affiliate";
 const hosts = new Set(["tiktok.com", "www.tiktok.com", "m.tiktok.com", "vt.tiktok.com", "vm.tiktok.com", "shop.tiktok.com"]);
@@ -51,12 +52,10 @@ export async function createTikTokReply(productUrl, referral) {
     createdAt: new Date().toISOString(), productName: title, affiliateUrl: link,
     originalUrl: productUrl, orderStatus: "pending", payoutStatus: "pending",
   });
-  return [
-    `Dạ @${referral.userName}, mình gửi link mua TikTok Shop nha! 🥰`,
-    "", `✨ Sản phẩm: ${title}`, `👉 Link affiliate: ${link}`,
-    "💸 Bạn nhận 50% hoa hồng thực nhận sau khi đơn được quyết toán.",
-    "Nhắn /donhang để xem đơn đang đối soát hoặc /vitien để xem số dư.",
-  ].join("\n");
+  const template = await getReplyTemplate("tiktok") ?? DEFAULT_TIKTOK_REPLY_TEMPLATE;
+  return renderReplyTemplate(template, {
+    khach: `@${referral.userName}`, san_pham: title, link, hoa_hong: "50%",
+  });
 }
 
 export function startTikTokSync() {

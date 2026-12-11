@@ -6,7 +6,7 @@ import {
   RefreshCw, Search, Settings, Users, Wallet, X,
 } from "lucide-react";
 import "./styles.css";
-import { DEFAULT_REPLY_TEMPLATE, renderReplyTemplate } from "./reply-template.js";
+import { DEFAULT_REPLY_TEMPLATE, DEFAULT_TIKTOK_REPLY_TEMPLATE, renderReplyTemplate } from "./reply-template.js";
 
 const money = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND", maximumFractionDigits: 0 });
 const dateFmt = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" });
@@ -204,22 +204,30 @@ function App() {
             <div className="sm:col-span-2"><button disabled={busy} className="btn-orange" type="submit">Lưu cấu hình</button></div>
           </form>
         </section>}
-        {page === "Bot Zalo" && <ReplyTemplateEditor notify={notify}/>}
+        {page === "Bot Zalo" && <>
+          <ReplyTemplateEditor platform="shopee" notify={notify}/>
+          <ReplyTemplateEditor platform="tiktok" notify={notify}/>
+        </>}
       </div>
     </main>
     {toast && <div className="toast fixed bottom-5 right-5 z-50 rounded-lg bg-slate-900 px-4 py-3 text-[13px] text-white shadow-xl">{toast}</div>}
   </div>;
 }
 
-function ReplyTemplateEditor({notify}) {
-  const [template, setTemplate] = useState(DEFAULT_REPLY_TEMPLATE);
+function ReplyTemplateEditor({platform, notify}) {
+  const isTikTok = platform === "tiktok";
+  const name = isTikTok ? "TikTok Shop" : "Shopee";
+  const endpoint = isTikTok ? "/api/reply-template/tiktok" : "/api/reply-template";
+  const defaultTemplate = isTikTok ? DEFAULT_TIKTOK_REPLY_TEMPLATE : DEFAULT_REPLY_TEMPLATE;
+  const fieldId = `reply-template-${platform}`;
+  const [template, setTemplate] = useState(defaultTemplate);
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/reply-template", { signal: controller.signal, cache: "no-store" })
+    fetch(endpoint, { signal: controller.signal, cache: "no-store" })
       .then(async response => {
         if (!response.ok) throw new Error("Không tải được mẫu tin nhắn.");
         const data = await response.json();
@@ -228,14 +236,14 @@ function ReplyTemplateEditor({notify}) {
       })
       .catch(error => { if (error.name !== "AbortError") setError(error.message); });
     return () => controller.abort();
-  }, []);
+  }, [endpoint]);
 
   async function save(event) {
     event.preventDefault();
     setSaving(true);
     setError("");
     try {
-      const response = await fetch("/api/reply-template", {
+      const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ template }),
@@ -251,15 +259,18 @@ function ReplyTemplateEditor({notify}) {
   }
 
   return <form onSubmit={save} className="mt-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-    <label htmlFor="reply-template" className="text-lg font-semibold">Mẫu trả lời link Shopee</label>
+    <label htmlFor={fieldId} className="text-lg font-semibold">Mẫu trả lời link {name}</label>
     <p className="my-2 text-sm text-slate-500">Bot tự điền các biến {"{khach}, {san_pham}, {link}, {hoa_hong}"} khi gửi tin. Giữ {"{link}"} để chèn link affiliate.</p>
+    {isTikTok && <p className="mb-2 text-sm text-slate-500">{"{hoa_hong}"} là tỷ lệ chia cho khách (50% hoa hồng thực nhận).</p>}
     <div className="grid gap-4 lg:grid-cols-2">
-      <textarea id="reply-template" className="field-input min-h-64 resize-y" rows={12} maxLength={2000}
+      <textarea id={fieldId} className="field-input min-h-64 resize-y" rows={12} maxLength={2000}
         value={template} onChange={event => setTemplate(event.target.value)} disabled={!ready || saving} />
       <div className="min-w-0 rounded-lg bg-slate-50 p-4">
         <h3 className="mb-2 text-sm font-semibold">Xem trước</h3>
         <p className="whitespace-pre-wrap break-words text-sm">{renderReplyTemplate(template, {
-          khach: "@Khách hàng", san_pham: "Sản phẩm Shopee", link: "https://s.shopee.vn/link-mau", hoa_hong: "2,5%",
+          khach: "@Khách hàng", san_pham: `Sản phẩm ${name}`,
+          link: isTikTok ? "https://www.tiktok.com/t/link-mau/" : "https://s.shopee.vn/link-mau",
+          hoa_hong: isTikTok ? "50%" : "2,5%",
         })}</p>
       </div>
     </div>
@@ -267,7 +278,7 @@ function ReplyTemplateEditor({notify}) {
     <div className="mt-4 flex flex-wrap gap-2">
       <button className="btn-orange" disabled={!ready || saving || !template.includes("{link}")}>Lưu mẫu</button>
       <button type="button" className="btn-outline" disabled={!ready || saving}
-        onClick={() => setTemplate(DEFAULT_REPLY_TEMPLATE)}>Dùng mẫu mặc định</button>
+        onClick={() => setTemplate(defaultTemplate)}>Dùng mẫu mặc định</button>
     </div>
   </form>;
 }
