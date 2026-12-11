@@ -228,9 +228,12 @@ async function handleMessage(api, message) {
       noteLastMessage("Đã gửi link affiliate TikTok Shop.");
       return;
     }
+    const memberKey = getMemberKey(message.data?.uidFrom ?? message.threadId);
+    const linkId = randomUUID();
+    const tag = linkId.replaceAll("-", "");
     const [product, affiliateUrl] = await Promise.all([
       getProductInfo(productUrl, config),
-      createAffiliateLink(productUrl, message.data?.uidFrom ?? message.threadId, config),
+      createAffiliateLink(productUrl, memberKey, tag, config),
     ]);
     const senderName = safeSenderName(message.data?.dName);
     const template = await getReplyTemplate() ?? DEFAULT_REPLY_TEMPLATE;
@@ -241,12 +244,11 @@ async function handleMessage(api, message) {
     const mentions = message.type === ThreadType.Group && message.data?.uidFrom && mentionPosition >= 0
       ? [{ pos: mentionPosition, uid: String(message.data.uidFrom), len: senderName.length + 1 }]
       : [];
-    await api.sendMessage({ msg: reply, quote: message.data, ...(mentions.length ? { mentions } : {}) }, message.threadId, message.type);
-
     const commission = commissionAmount(product);
-    const memberKey = getMemberKey(message.data?.uidFrom ?? message.threadId);
     await addRecord({
-      id: randomUUID(),
+      id: linkId,
+      source: "shopee-link",
+      tag,
       createdAt: new Date().toISOString(),
       userName: senderName,
       memberKey,
@@ -260,6 +262,7 @@ async function handleMessage(api, message) {
       payoutStatus: "pending",
       messageType: message.type === ThreadType.Group ? "group" : "direct",
     });
+    await api.sendMessage({ msg: reply, quote: message.data, ...(mentions.length ? { mentions } : {}) }, message.threadId, message.type);
     status = { ...status, lastActivity: new Date().toISOString() };
     noteLastMessage("Đã gửi câu trả lời mẫu kèm link affiliate.");
   } catch (error) {
@@ -317,9 +320,10 @@ async function getProductInfo(url, config) {
   return body.productInfo;
 }
 
-async function createAffiliateLink(url, userId, config) {
-  const subId = createHash("sha256").update(String(userId)).digest("hex").slice(0, 16);
-  const payload = { url, sub1: "zalo", sub2: "share50", sub3: subId, ...(config.affiliateId ? { aff_id: config.affiliateId } : {}) };
+async function createAffiliateLink(url, memberKey, tag, config) {
+  const accountId = process.env.ADDLIVETAG_CONVERSION_ACCOUNT_ID?.trim();
+  const payload = { url, sub1: "zalo", sub2: "zalowallet", sub3: memberKey, sub4: tag,
+    ...(accountId ? { account_id: accountId } : config.affiliateId ? { aff_id: config.affiliateId } : {}) };
   const response = await fetch(config.affiliateEndpoint, {
     method: "POST",
     headers: { "X-API-Key": config.apiKey, "Content-Type": "application/json", Accept: "application/json" },

@@ -118,6 +118,65 @@ export function applyTikTokOrders(creator, orders) {
   });
 }
 
+export async function getShopeeSyncStart() {
+  const { records } = await readLedger();
+  let oldest = Infinity;
+  for (const row of records) {
+    if (row.source !== "shopee-link") continue;
+    const time = Date.parse(row.createdAt);
+    if (Number.isFinite(time)) oldest = Math.min(oldest, time);
+  }
+  return Number.isFinite(oldest) ? Math.floor(oldest / 1000) - 60 : null;
+}
+
+export function applyShopeeOrders(orders) {
+  return changeLedger(ledger => {
+    const links = new Map(ledger.records.filter(row => row.source === "shopee-link").map(row => [row.tag, row]));
+    const records = new Map(ledger.records.map(row => [row.id, row]));
+    let updated = 0;
+    for (const order of orders) {
+      const [origin, flow, memberKey, tag] = String(order.utm_content ?? "").split("-");
+      const link = links.get(tag);
+      const checkoutId = String(order.checkout_id ?? "");
+      if (origin !== "zalo" || flow !== "zalowallet" || !link || link.memberKey !== memberKey || !/^\d+$/.test(checkoutId)) continue;
+
+      const id = `sp-${checkoutId}`;
+      const old = records.get(id);
+      if (old && (old.payoutStatus === "paid" || old.memberKey !== memberKey)) continue;
+      const raw = String(order.affiliate_net_commission ?? "").trim();
+      const amount = /^\d+(?:\.\d+)?$/.test(raw) && Number.isFinite(Number(raw)) ? Number(raw) : null;
+      const cancelled = order.status_code === "cancelled" || Number(order.conversion_status) === 3;
+      const labels = [order.commission_status, order.checkout_status].map(value => String(value ?? "").trim().normalize("NFC").toLowerCase());
+      const pendingLabels = ["chưa chốt", "pending", "unsettled", "chờ đối soát", "đang đối soát", "awaiting payment"];
+      const finalLabels = ["đã chốt", "đã đối soát", "đã thanh toán", "settled", "paid", "validated"];
+      const settled = order.status_code === "completed" && Number(order.complete_time) > 0 && amount !== null &&
+        !labels.some(label => pendingLabels.includes(label)) && labels.some(label => finalLabels.includes(label));
+      const state = cancelled ? "cancelled" : settled ? "confirmed" : "ordered";
+      const commission = cancelled ? 0 : amount;
+      const share = calculateCashback(commission);
+      if (old?.orderStatus === state && old.commissionEstimate === commission) continue;
+      if (old && (state !== "confirmed" || old.shareEstimate !== share)) {
+        for (const withdrawal of ledger.withdrawals) {
+          if (isActiveWithdrawal(withdrawal) && withdrawal.recordIds.includes(id)) {
+            withdrawal.cancelledAt = new Date().toISOString();
+          }
+        }
+      }
+      const row = {
+        ...link, id, source: "shopee-order", checkoutId,
+        productName: `Đơn Shopee #${checkoutId}`, orderStatus: state, commissionEstimate: commission,
+        shareEstimate: share,
+        createdAt: Number(order.purchase_time) > 0 ? new Date(Number(order.purchase_time) * 1000).toISOString() : link.createdAt,
+        confirmedAt: state === "confirmed" ? old?.confirmedAt || new Date().toISOString() : null,
+      };
+      if (old) Object.assign(old, row);
+      else { ledger.records.unshift(row); records.set(id, row); }
+      updated++;
+    }
+    return updated;
+  });
+}
+
 function isActiveWithdrawal(item) {
   return !item.paidAt && !item.cancelledAt;
 }
@@ -164,7 +223,7 @@ export function updateRecordStatus(id, action) {
   return changeLedger(ledger => {
   const record = ledger.records.find((item) => item.id === id);
   if (!record) return null;
-  if (record.source?.startsWith("tiktok-")) return null;
+  if (record.source?.startsWith("tiktok-") || record.source?.startsWith("shopee-")) return null;
   if (action === "ordered" && record.orderStatus === "pending") {
     record.orderStatus = "ordered";
   } else if (action === "confirm") {

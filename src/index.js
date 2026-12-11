@@ -9,6 +9,7 @@ import { completeWithdrawal, getDashboardData, initializeStore, updateRecordStat
 import { getReplyTemplate, saveReplyTemplate } from "./store.js";
 import { DEFAULT_REPLY_TEMPLATE, DEFAULT_TIKTOK_REPLY_TEMPLATE } from "./reply-template.js";
 import { startTikTokSync } from "./riohub.js";
+import { startShopeeSync } from "./shopee-sync.js";
 
 await loadEnvFile();
 
@@ -24,6 +25,7 @@ const publicDir = join(dirname(fileURLToPath(import.meta.url)), "..", "dist");
 
 await initializeStore();
 startTikTokSync();
+startShopeeSync();
 
 const server = createServer(async (req, res) => {
   setSecurityHeaders(res);
