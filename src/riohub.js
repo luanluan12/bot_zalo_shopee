@@ -46,18 +46,41 @@ export async function createTikTokReply(productUrl, referral) {
   });
   const link = extractTikTokUrl(result.affiliate_link ?? "");
   if (!link || result.sub_id !== tag) throw new Error("RioHub không trả link affiliate có mã theo dõi hợp lệ.");
-  const title = String(result.product?.title || "Sản phẩm TikTok Shop").replace(/[\r\n]/g, " ").slice(0, 180);
+  let product = result.product;
+  let estimate = estimateProductCommission(product);
+  const productId = result.product_id ?? product?.id;
+  if ((!estimate || !product?.title) && /^\d+$/.test(String(productId))) {
+    try {
+      const query = new URLSearchParams({ creator_username: creator(), product_id: String(productId) });
+      const details = await request(`/products?${query}`);
+      const match = details.products?.find(item => String(item.id) === String(productId));
+      if (match) {
+        product = { ...product, ...match };
+        estimate = estimateProductCommission(match) ?? estimate;
+      }
+    } catch (error) {
+      console.warn("RioHub không lấy được chi tiết sản phẩm TikTok:", error.message);
+    }
+  }
+  const title = String(product?.title || "Sản phẩm TikTok Shop").replace(/[\r\n]/g, " ").slice(0, 180);
   await addRecord({
     ...referral, id, source: "tiktok-link", creator: creator(), tag,
     createdAt: new Date().toISOString(), productName: title, affiliateUrl: link,
     originalUrl: productUrl, orderStatus: "pending", payoutStatus: "pending",
   });
   const template = await getReplyTemplate("tiktok") ?? DEFAULT_TIKTOK_REPLY_TEMPLATE;
-  const commission = result.product?.commission;
   return renderReplyTemplate(template, {
     khach: `@${referral.userName}`, san_pham: title, link,
-    hoa_hong: formatEstimatedCommission(commission?.amount, commission?.currency),
+    hoa_hong: estimate ?? "chưa có dữ liệu",
   });
+}
+
+function estimateProductCommission(product) {
+  const commission = product?.commission;
+  const amounts = String(commission?.amount ?? "").trim().split(/\s*[-–]\s*/u);
+  if (!/^[A-Z]{3}$/.test(commission?.currency ?? "") || amounts.length > 2 ||
+      amounts.some(amount => !/^\d+(?:\.\d+)?$/.test(amount) || !Number.isFinite(Number(amount)))) return null;
+  return [...new Set(amounts.map(amount => formatEstimatedCommission(amount, commission.currency)))].join(" – ");
 }
 
 export function startTikTokSync() {
